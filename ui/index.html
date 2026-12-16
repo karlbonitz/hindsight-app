@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hindsight</title>
+  <link rel="icon" href="/icon.ico">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <img src="/icon.ico" alt="">
+    <h1>Hindsight</h1>
+    <span class="version" id="version"></span>
+    <span class="spacer"></span>
+    <span class="pill" id="pill">Connecting...</span>
+  </header>
+  <div class="shell">
+    <nav id="nav">
+      <button data-page="overview">Overview</button>
+      <button data-page="sync">Sync</button>
+      <button data-page="folders">Game folders</button>
+      <button data-page="settings">Settings</button>
+      <button data-page="trust">Privacy &amp; trust</button>
+      <button data-page="uninstall" class="bottom">Uninstall</button>
+    </nav>
+    <main id="main"></main>
+  </div>
+  <div class="overlay hidden" id="overlay">
+    <div class="card">
+      <h2 id="overlay-title">Hindsight isn't running</h2>
+      <p class="muted" id="overlay-text">Start Hindsight again, and this window reconnects by itself.</p>
+    </div>
+  </div>
+</body>
+</html>

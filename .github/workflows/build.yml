@@ -1,0 +1,40 @@
+# Checks, tests and builds the app for every platform, in the same pinned Go image as a local build
+# (scripts/build.sh), so the files and their SHA-256 come out the same everywhere.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check, test and build
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOPATH=/tmp/gopath \
+            -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false -v "$PWD":/src -w /src \
+            golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 \
+            sh -c 'test -z "$(gofmt -l .)" && go vet ./... && GOOS=windows go vet ./... && GOOS=darwin go vet ./... && go test ./... && sh build.sh dist'
+
+      - name: Fingerprints
+        run: |
+          cd dist
+          sha256sum -- * | tee SHA256SUMS
+          { echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hindsight-app-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
