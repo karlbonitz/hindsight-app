@@ -25,6 +25,9 @@ finished quests" is on (it's asked when installing, and it's in Settings):
 - **Deaths**: level, class, zone and the position on the map where it happened.
 - **The addon's random install ID**, which the addon made up when it was installed. It isn't linked
   to your Battle.net account or your characters.
+- **The addon's key** (addon 0.5 and later), another random value the addon made up and never shares
+  in game. It proves the records come from your addon, so that only you can send records as your
+  install, with the app or by code from the website.
 - **Records other Hindsight players on your realm asked your addon to carry** to the server, in the
   same anonymous form (only if carrying is switched on in the addon).
 
@@ -40,7 +43,8 @@ this computer's claim on your install.
 - **The records above**, to build the crowd data shown in the addon and on the website. They hold
   no names.
 - **For each install**: its ID, when it was first seen, counts of accepted and refused records, a
-  hash of the secret key that proves an upload comes from the computer that claimed it, and a salted
+  hash of the secret key that proves an upload comes from the computer that claimed it, a hash of the
+  addon's key, and a salted
   hash of the network address it first came from (to limit how many new installs one address can
   make per day). Your address itself isn't stored.
 - **Backups** of the database, kept for 14 days.

@@ -503,6 +503,7 @@ func (u *UI) trust(w http.ResponseWriter, r *http.Request) {
 			"Finished quests from the Hindsight addon's outbox: quest ID and title, turned in or abandoned, how long it took, XP and money gained, kills, deaths, group size, zone, character level, class, race and faction, items dropped for its objectives, and when each objective moved.",
 			"How long each character level took, and where deaths happened (zone and map position).",
 			"The addon's random install ID, which Hindsight made up when you installed it. It isn't linked to your Battle.net account or your characters.",
+			"The addon's key, another random value it made up and never shares in game, so only you can send records as your install (with this app, or by code from the website).",
 			"Records other Hindsight players on your realm asked this computer to carry, in the same anonymous form (only with carrying switched on in the addon).",
 			"Like any connection, your IP address reaches the server. The server keeps only a salted hash of it, to limit new installs per address.",
 			"All of it only while \"Share my finished quests\" is on (Settings). Off, nothing is uploaded from this computer, and crowd data still comes down.",

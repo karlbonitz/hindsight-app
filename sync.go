@@ -210,6 +210,11 @@ func (e *parseError) Error() string { return e.err.Error() }
 
 var installRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
+// The addon's key (addon 0.5+): a secret it makes once and never shares in game. Showing it with
+// uploads lets the player also send records by code from the website (and lets this app take over
+// an install whose records so far came that way).
+var addonKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 // pendingRecords returns the records in list with an id above last, oldest first.
 func pendingRecords(list []any, last int64) []map[string]any {
 	var out []map[string]any
@@ -232,6 +237,7 @@ func maxID(recs []map[string]any) int64 { return int64(recs[len(recs)-1]["id"].(
 // is off in the addon) and the records it carries for other players, each above what was uploaded.
 type collected struct {
 	install    string
+	key        string // the addon's key, if this addon has one
 	sharingOff bool
 	own        []map[string]any
 	carried    []RelayGroup
@@ -254,6 +260,9 @@ func (s *Syncer) collect(path string, data []byte) (*collected, error) {
 		return nil, nil
 	}
 	c := &collected{install: install}
+	if key, _ := db["sendKey"].(string); addonKeyRe.MatchString(key) {
+		c.key = key
+	}
 
 	if settings, _ := db["settings"].(map[string]any); settings != nil && settings["contribute"] == false {
 		c.sharingOff = true
@@ -317,7 +326,7 @@ func (s *Syncer) uploadFrom(ctx context.Context, path string, data []byte) (int,
 	if c.sharingOff {
 		s.log.Printf("sharing is switched off in the addon for this account: not uploading its own records")
 	}
-	install, own, carried, carriedMax := c.install, c.own, c.carried, c.carriedMax
+	install, key, own, carried, carriedMax := c.install, c.key, c.own, c.carried, c.carriedMax
 	if len(own) == 0 && len(carried) == 0 {
 		return 0, nil
 	}
@@ -341,7 +350,7 @@ func (s *Syncer) uploadFrom(ctx context.Context, path string, data []byte) (int,
 		for i, r := range batch {
 			records[i] = r
 		}
-		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], addon, records, nil)
+		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], key, addon, records, nil)
 		if err != nil {
 			return total, s.explain(err)
 		}
@@ -359,7 +368,7 @@ func (s *Syncer) uploadFrom(ctx context.Context, path string, data []byte) (int,
 			count += len(carried[end].Records)
 			end++
 		}
-		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], addon, nil, carried[start:end])
+		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], key, addon, nil, carried[start:end])
 		if err != nil {
 			return total, s.explain(err)
 		}

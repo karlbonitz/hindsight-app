@@ -23,6 +23,7 @@ type fakeServer struct {
 	mu       sync.Mutex
 	uploads  []map[string]any
 	tokens   []string // the X-Hindsight-Token of each upload
+	keys     []string // the X-Hindsight-Key of each upload ("" when none)
 	crowdHit int
 	etag     string
 	claimed  map[string]string // install -> token, like the real server
@@ -53,6 +54,7 @@ func (f *fakeServer) handler() http.Handler {
 		}
 		f.uploads = append(f.uploads, body)
 		f.tokens = append(f.tokens, token)
+		f.keys = append(f.keys, r.Header.Get("X-Hindsight-Key"))
 		n := len(body["records"].([]any))
 		if groups, ok := body["relayed"].([]any); ok {
 			for _, g := range groups {
@@ -116,6 +118,7 @@ func writeSV(t *testing.T, path string, ids []int, contribute bool) {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString("HindsightDB = {\r\n[\"installId\"] = \"0123456789abcdef\",\r\n")
+	b.WriteString("[\"sendKey\"] = \"" + testAddonKey + "\",\r\n")
 	b.WriteString("[\"settings\"] = {\r\n[\"contribute\"] = " + map[bool]string{true: "true", false: "false"}[contribute] + ",\r\n},\r\n")
 	b.WriteString("[\"outbox\"] = {\r\n")
 	for _, id := range ids {
@@ -405,6 +408,43 @@ func TestClaimsTheInstallAndKeepsItsToken(t *testing.T) {
 	}
 	if fs.tokens[1] != strings.Repeat("ab", 32) {
 		t.Fatalf("later uploads must carry the token, sent %q", fs.tokens[1])
+	}
+}
+
+const testAddonKey = "00112233445566778899aabbccddeeff"
+
+// The addon's key goes with every upload, so the player can also send by code from the website.
+// An addon older than 0.5 has none (and a malformed one is never sent).
+func TestShowsTheAddonsKey(t *testing.T) {
+	fs := &fakeServer{etag: `"v1"`}
+	srv := httptest.NewServer(fs.handler())
+	defer srv.Close()
+	wowDir, sv, _ := fakeWoW(t)
+	writeSV(t, sv, []int{1}, true)
+	s, _ := newTestSyncer(t, srv.URL, wowDir)
+	if err := s.RunOnce(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.keys) != 1 || fs.keys[0] != testAddonKey {
+		t.Fatalf("the upload should carry the addon's key, sent %q", fs.keys)
+	}
+	for i, key := range []string{"", "not-a-key", strings.Repeat("A", 32)} {
+		src := "HindsightDB = {\r\n[\"installId\"] = \"fedcba987654321" + strconv.Itoa(i) + "\",\r\n"
+		if key != "" {
+			src += "[\"sendKey\"] = \"" + key + "\",\r\n"
+		}
+		src += "[\"outbox\"] = {\r\n{\r\n[\"t\"] = \"q\",\r\n[\"q\"] = 100,\r\n[\"id\"] = 1,\r\n},\r\n},\r\n}\r\n"
+		if err := os.WriteFile(sv, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Duration(i+2) * time.Minute)
+		_ = os.Chtimes(sv, old, old)
+		if err := s.RunOnce(context.Background(), false); err != nil {
+			t.Fatal(err)
+		}
+		if got := fs.keys[len(fs.keys)-1]; got != "" {
+			t.Fatalf("key %q: nothing should be sent, sent %q", key, got)
+		}
 	}
 }
 

@@ -58,7 +58,8 @@ type RelayGroup struct {
 }
 
 // Upload sends records as install. token proves the install is ours; "" asks the server for one.
-func (c *Client) Upload(ctx context.Context, install, token, addon string, records []any, relayed []RelayGroup) (UploadResult, error) {
+// key is the addon's key ("" for addons older than 0.5), shown so the server can tie it to the install.
+func (c *Client) Upload(ctx context.Context, install, token, key, addon string, records []any, relayed []RelayGroup) (UploadResult, error) {
 	var res UploadResult
 	if records == nil {
 		records = []any{}
@@ -81,6 +82,9 @@ func (c *Client) Upload(ctx context.Context, install, token, addon string, recor
 		token = "new"
 	}
 	req.Header.Set("X-Hindsight-Token", token)
+	if key != "" {
+		req.Header.Set("X-Hindsight-Key", key)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return res, err
