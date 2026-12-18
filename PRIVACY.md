@@ -42,14 +42,17 @@ this computer's claim on your install.
 
 - **The records above**, to build the crowd data shown in the addon and on the website. They hold
   no names.
-- **For each install**: its ID, when it was first seen, counts of accepted and refused records, a
-  hash of the secret key that proves an upload comes from the computer that claimed it, a hash of the
-  addon's key, and a salted
-  hash of the network address it first came from (to limit how many new installs one address can
-  make per day). Your address itself isn't stored.
+- **For each install**: its ID, when it was first seen, counts of accepted and refused records, the
+  version of the app that uploads for it and whether it runs on Windows, macOS or Linux, a hash of
+  the secret key that proves an upload comes from the computer that claimed it, a hash of the addon's
+  key, and a salted hash of the network address it first came from (to limit how many new installs
+  one address can make per day). Your address itself isn't stored.
+- **Download counts**: how many times each file was downloaded each day, and nothing about who
+  downloaded it.
 - **Backups** of the database, kept for 14 days.
 
-The crowd data and the website show only totals across players, never one install's records.
+The crowd data and the website's public pages show only totals across players, never one install's
+records.
 
 ## Other parties
 
