@@ -50,6 +50,8 @@ this computer's claim on your install.
   one address can make per day). Your address itself isn't stored.
 - **Download counts**: how many times each file was downloaded each day, and nothing about who
   downloaded it.
+- **Feedback you send** with the website's feedback form: what you write in it, until it's been
+  handled, then 90 days more. Nothing else about you.
 - **Backups** of the database, kept for 14 days.
 
 The crowd data and the website's public pages show only totals across players, never one install's
