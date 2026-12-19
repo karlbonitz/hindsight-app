@@ -452,10 +452,11 @@ func TestResolveRootsHonorsThePlayersChoices(t *testing.T) {
 
 func TestProblemsAreExplainedInPlainWords(t *testing.T) {
 	for raw, want := range map[string]string{
-		`Get "https://x/api/v1/crowd.lua": tls: failed to verify certificate: x509: certificate signed by unknown authority`: "certificate isn't valid",
-		`dial tcp: lookup hindsight.example: no such host`:                                                                   "Is this computer online?",
-		`dial tcp 1.2.3.4:443: connectex: No connection could be made`:                                                       "Can't reach",
-		`server refused this install: this install is registered to another uploader`:                                        "another copy of this app",
+		`Get "https://x/api/v1/crowd.lua": tls: failed to verify certificate: x509: certificate signed by unknown authority`:                    "certificate isn't valid",
+		`dial tcp: lookup hindsight.example: no such host`:                                                                                      "Is this computer online?",
+		`dial tcp 1.2.3.4:443: connectex: No connection could be made`:                                                                          "Can't reach",
+		`server refused this install: this install is registered to another uploader`:                                                           "another copy of this app",
+		`server refused this install: this install sends its records from the website: update the Hindsight app so it can show the addon's key`: "only by code from the website",
 		`something nobody expected`: "something nobody expected",
 	} {
 		if got := friendlyError(raw); !strings.Contains(got, want) {

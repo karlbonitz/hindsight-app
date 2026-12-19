@@ -6,8 +6,16 @@ package main
 //
 // Tables become []any when their keys are exactly 1..n (Lua sequences), otherwise map[string]any
 // (numeric keys turned into strings). Numbers become float64. That maps straight onto JSON.
+//
+// An infinite or not-a-number value (an addon stored math.huge or 0/0) comes out the way the game's C
+// library prints it, any of: inf, -inf, nan, -nan, -nan(ind), nan(snan), and on older Windows builds
+// 1.#INF, -1.#INF, -1.#IND, 1.#QNAN. None of them is a Lua number: the game itself reads a bare inf
+// or nan as an unset global (nil) and fails on the others. Here they all read as nil, so the field
+// is left out instead of the whole file being skipped (and JSON, for uploads and the app window,
+// couldn't carry them anyway). As a table key they become a string ("+Inf", "-Inf", "NaN").
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -32,7 +40,7 @@ func ParseSavedVariables(src []byte) (map[string]any, error) {
 		if !p.consume('=') {
 			return nil, p.errorf("expected '=' after %s", name)
 		}
-		v, err := p.value(0)
+		v, err := p.fieldValue(0)
 		if err != nil {
 			return nil, err
 		}
@@ -173,16 +181,61 @@ func (p *luaParser) value(depth int) (any, error) {
 		case "false":
 			return false, nil
 		}
+		if f, ok := p.nonFinite(word, false); ok {
+			return f, nil
+		}
 		p.pos = start
 		return nil, p.errorf("unexpected word %q", word)
 	}
 	return nil, p.errorf("unexpected character %q", c)
 }
 
+// fieldValue reads a value that goes into a variable or a table field: a number that isn't finite
+// reads as nil (see the top of this file).
+func (p *luaParser) fieldValue(depth int) (any, error) {
+	v, err := p.value(depth)
+	if f, ok := v.(float64); ok && (math.IsInf(f, 0) || math.IsNaN(f)) {
+		return nil, err
+	}
+	return v, err
+}
+
+// nonFinite reads inf, infinity or nan in any case, with an optional suffix like (ind) or (snan),
+// once its word is consumed.
+func (p *luaParser) nonFinite(word string, negative bool) (float64, bool) {
+	var f float64
+	switch strings.ToLower(word) {
+	case "inf", "infinity":
+		f = math.Inf(1)
+		if negative {
+			f = math.Inf(-1)
+		}
+	case "nan":
+		f = math.NaN()
+	default:
+		return 0, false
+	}
+	if p.peek(0) == '(' {
+		n := 1
+		for isNameChar(p.peek(n)) {
+			n++
+		}
+		if p.peek(n) == ')' {
+			p.pos += n + 1
+		}
+	}
+	return f, true
+}
+
 func (p *luaParser) number() (float64, error) {
 	start := p.pos
-	if p.peek(0) == '-' {
-		p.pos++
+	negative := p.consume('-')
+	if !p.eof() && isNameStart(p.src[p.pos]) { // -inf, -nan, -nan(ind)
+		word, _ := p.name()
+		if f, ok := p.nonFinite(word, negative); ok {
+			return f, nil
+		}
+		return 0, p.errorf("bad number %q", string(p.src[start:p.pos]))
 	}
 	hex := p.peek(0) == '0' && (p.peek(1) == 'x' || p.peek(1) == 'X')
 	if hex {
@@ -203,6 +256,24 @@ func (p *luaParser) number() (float64, error) {
 		p.pos++
 	}
 done:
+	if !hex && p.peek(0) == '#' && isNameChar(p.peek(1)) {
+		// Older Windows builds: 1.#INF, -1.#INF, -1.#IND, 1.#QNAN, 1.#SNAN (maybe 1.#INF00, 1.#IND00e+000).
+		p.pos++
+		for !p.eof() {
+			c := p.src[p.pos]
+			if !isNameChar(c) && !((c == '+' || c == '-') && (p.src[p.pos-1] == 'e' || p.src[p.pos-1] == 'E')) {
+				break
+			}
+			p.pos++
+		}
+		if strings.Contains(strings.ToUpper(string(p.src[start:p.pos])), "#INF") {
+			if negative {
+				return math.Inf(-1), nil
+			}
+			return math.Inf(1), nil
+		}
+		return math.NaN(), nil
+	}
 	token := string(p.src[start:p.pos])
 	if hex {
 		n, err := strconv.ParseInt(token, 0, 64)
@@ -212,7 +283,7 @@ done:
 		return float64(n), nil
 	}
 	f, err := strconv.ParseFloat(token, 64)
-	if err != nil {
+	if err != nil && !errors.Is(err, strconv.ErrRange) { // too big (1e999) is inf, as in Lua
 		return 0, p.errorf("bad number %q", token)
 	}
 	return f, nil
@@ -310,7 +381,7 @@ func (p *luaParser) table(depth int) (any, error) {
 			if !p.consume('=') {
 				return nil, p.errorf("expected '=' after a table key")
 			}
-			v, err := p.value(depth + 1)
+			v, err := p.fieldValue(depth + 1)
 			if err != nil {
 				return nil, err
 			}
@@ -327,7 +398,7 @@ func (p *luaParser) table(depth int) (any, error) {
 			p.skipSpace()
 			if p.peek(0) == '=' && p.peek(1) != '=' {
 				p.pos++
-				v, err := p.value(depth + 1)
+				v, err := p.fieldValue(depth + 1)
 				if err != nil {
 					return nil, err
 				}
@@ -339,7 +410,7 @@ func (p *luaParser) table(depth int) (any, error) {
 			p.pos = save
 			fallthrough
 		default: // positional value
-			v, err := p.value(depth + 1)
+			v, err := p.fieldValue(depth + 1)
 			if err != nil {
 				return nil, err
 			}

@@ -42,7 +42,8 @@ this computer's claim on your install.
 
 - **The records above**, to build the crowd data shown in the addon and on the website. They hold
   no names.
-- **For each install**: its ID, when it was first seen, counts of accepted and refused records, the
+- **For each install**: its ID, when it was first seen, counts of accepted and refused records (with
+  the ID of each refused one and why, so a record sent again isn't counted twice), the
   version of the app that uploads for it and whether it runs on Windows, macOS or Linux, a hash of
   the secret key that proves an upload comes from the computer that claimed it, a hash of the addon's
   key, and a salted hash of the network address it first came from (to limit how many new installs

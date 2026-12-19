@@ -201,7 +201,11 @@ func friendlyError(err string) string {
 	case strings.Contains(low, "rate limiting") || strings.Contains(low, "too many"):
 		return "The Hindsight server asked for a break. Hindsight tries again a bit later."
 	case strings.Contains(low, "registered to another uploader"):
-		return "The server says your Hindsight install belongs to another copy of this app (on another computer, or before a reinstall). Ask on the Hindsight website to have it reset."
+		return "The server says this WoW account's records come from another copy of this app (on another computer, or before a reinstall), so it won't take them from this one. " +
+			"Meanwhile the addon asks you in game to send them with /hs send. If Hindsight doesn't run anywhere else, ask on the Hindsight website to have it reset."
+	case strings.Contains(low, "sends its records from the website"):
+		return "The server takes this WoW account's records only by code from the website (/hs send in game), and the addon's key this app showed doesn't match. " +
+			"Make sure the Hindsight addon is up to date; if it is, ask on the Hindsight website to have it reset."
 	case strings.Contains(low, "blocked"):
 		return "The server doesn't accept uploads from this install."
 	}

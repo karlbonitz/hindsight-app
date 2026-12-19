@@ -53,6 +53,13 @@ type Syncer struct {
 	status Status
 
 	relayInstalls map[string]bool // installs this computer carries records for (for the marker's relayDone)
+	ownInstalls   map[string]bool // the accounts' own installs here (for the marker's sent)
+
+	// Saved-variables files whose install the server refuses (HTTP 403), with its answer. Their WoW
+	// folder gets no marker, so the addon doesn't count on this app and asks the player to send their
+	// records another way. Forgotten when the server takes an upload for the file again (or the app
+	// restarts: the first pass asks the server again before writing any marker).
+	refused map[string]error
 }
 
 func NewSyncer(client *Client, state *State, dir string, roots []string, logger *log.Logger) *Syncer {
@@ -66,6 +73,8 @@ func NewSyncer(client *Client, state *State, dir string, roots []string, logger 
 		seen:      map[string]fileStamp{},
 
 		relayInstalls: map[string]bool{},
+		ownInstalls:   map[string]bool{},
+		refused:       map[string]error{},
 	}
 	s.status = Status{Roots: roots, TotalUploaded: state.TotalUploaded, LastUpload: state.LastUpload,
 		LastUploaded: state.LastUploadCount, CrowdBuild: state.CrowdBuild}
@@ -166,13 +175,30 @@ func (s *Syncer) run(ctx context.Context, force, upload bool, crowd crowdMode) e
 	}
 
 	err := errors.Join(errs...)
+	// A refused install isn't asked again until WoW rewrites its file, but the window keeps saying so.
+	var refusal error
+	if !s.state.NoSharing {
+		refusal = s.refusal(s.roots...)
+	}
 	s.setStatus(func(st *Status) {
 		st.Err = ""
 		if err != nil {
 			st.Err = err.Error()
+		} else if refusal != nil {
+			st.Err = refusal.Error()
 		}
 	})
 	return err
+}
+
+// refusal returns the server's refusal of an install whose saved data is in one of roots (nil: none).
+func (s *Syncer) refusal(roots ...string) error {
+	for _, path := range accountFiles(roots) {
+		if err := s.refused[path]; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Syncer) syncFile(ctx context.Context, path string, force bool) (int, error) {
@@ -195,6 +221,13 @@ func (s *Syncer) syncFile(ctx context.Context, path string, force bool) (int, er
 		return 0, fmt.Errorf("reading %s: %w", path, err)
 	}
 	n, err := s.uploadFrom(ctx, path, data)
+	switch {
+	case errors.As(err, new(*ForbiddenError)):
+		s.refused[path] = err
+	case n > 0: // the server took records for this install
+		delete(s.refused, path)
+	}
+	// Any other failure (network, 5xx, 429, 400) leaves the install as it was: refused or not.
 	if err == nil || errors.As(err, new(*RejectedError)) || errors.As(err, new(*parseError)) || errors.As(err, new(*ForbiddenError)) {
 		// Done with this version of the file. A rejected or unreadable file isn't retried until WoW rewrites it.
 		s.mu.Lock()
@@ -323,6 +356,9 @@ func (s *Syncer) uploadFrom(ctx context.Context, path string, data []byte) (int,
 	for _, inst := range c.relayed {
 		s.relayInstalls[inst] = true
 	}
+	if c.install != "" {
+		s.ownInstalls[c.install] = true
+	}
 	if c.sharingOff {
 		s.log.Printf("sharing is switched off in the addon for this account: not uploading its own records")
 	}
@@ -414,7 +450,9 @@ func (s *Syncer) keepToken(install, token string) {
 func (s *Syncer) explain(err error) error {
 	var f *ForbiddenError
 	if errors.As(err, &f) {
-		s.log.Printf("%v. If you reinstalled the uploader, ask the Hindsight admin to reset this install.", err)
+		s.log.Printf("%v. Until that's sorted out, the addon stops counting on this app: from your next login or /reload "+
+			"it asks you to send this account's records with /hs send, so none are lost. If Hindsight doesn't run "+
+			"on another computer for this account, ask on the Hindsight website to have this install reset.", err)
 	}
 	return err
 }
@@ -422,6 +460,8 @@ func (s *Syncer) explain(err error) error {
 // installMarker writes Data/Uploader.lua into every installed addon: it tells the addon an uploader
 // runs here (so it may carry other players' records) and which carried records are already uploaded.
 // The sync time is rounded to the hour, so the file only changes when something worth telling does.
+// Older addons read this file too: its format stays as it is. A WoW folder with an install the server
+// refuses gets none (an earlier one is removed).
 func (s *Syncer) installMarker() error {
 	var b strings.Builder
 	b.WriteString("-- Written by the Hindsight uploader app each time it syncs. Do not edit.\n")
@@ -439,6 +479,21 @@ func (s *Syncer) installMarker() error {
 	for _, inst := range insts {
 		fmt.Fprintf(&b, "    [%q] = %d,\n", inst, s.state.Uploaded[inst])
 	}
+	b.WriteString("  },\n")
+	// The accounts' own records up to this id are on the server (0.7.1+; older addons ignore it): the
+	// addon's send and relay marks follow it, not "everything", so records the server never took (it
+	// refused the install, say) are still offered for /hs send.
+	b.WriteString("  sent = {\n")
+	own := make([]string, 0, len(s.ownInstalls))
+	for inst := range s.ownInstalls {
+		if s.state.Uploaded[inst] > 0 {
+			own = append(own, inst)
+		}
+	}
+	sort.Strings(own)
+	for _, inst := range own {
+		fmt.Fprintf(&b, "    [%q] = %d,\n", inst, s.state.Uploaded[inst])
+	}
 	b.WriteString("  },\n}\n")
 	marker := []byte(b.String())
 
@@ -446,6 +501,17 @@ func (s *Syncer) installMarker() error {
 	for _, root := range s.roots {
 		addon := filepath.Join(root, "Interface", "AddOns", "Hindsight")
 		if _, err := os.Stat(filepath.Join(addon, "Hindsight.toc")); err != nil {
+			continue
+		}
+		// The server refuses an install whose addon is here: that addon must not count on this app
+		// (it would stop asking the player to send its records), so it gets no marker at all.
+		if s.refusal(root) != nil {
+			removed, err := removeMarker(root)
+			if err != nil {
+				errs = append(errs, err)
+			} else if removed {
+				s.log.Printf("the addon in %s no longer counts on this app, as the server refuses its records", root)
+			}
 			continue
 		}
 		target := filepath.Join(addon, "Data", "Uploader.lua")
@@ -467,12 +533,23 @@ func (s *Syncer) installMarker() error {
 func (s *Syncer) removeMarkers() error {
 	var errs []error
 	for _, root := range s.roots {
-		marker := filepath.Join(root, "Interface", "AddOns", "Hindsight", "Data", "Uploader.lua")
-		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := removeMarker(root); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// removeMarker deletes Data/Uploader.lua from the addon in root. removed: there was one.
+func removeMarker(root string) (removed bool, err error) {
+	marker := filepath.Join(root, "Interface", "AddOns", "Hindsight", "Data", "Uploader.lua")
+	if err := os.Remove(marker); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Syncer) refreshCrowd(ctx context.Context) error {

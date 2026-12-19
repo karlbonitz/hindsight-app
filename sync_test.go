@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,8 +117,14 @@ func fakeWoW(t *testing.T) (wowDir, svPath, crowdPath string) {
 
 func writeSV(t *testing.T, path string, ids []int, contribute bool) {
 	t.Helper()
+	writeSVAs(t, path, "0123456789abcdef", ids, contribute)
+}
+
+// writeSVAs is writeSV for another install.
+func writeSVAs(t *testing.T, path, install string, ids []int, contribute bool) {
+	t.Helper()
 	var b strings.Builder
-	b.WriteString("HindsightDB = {\r\n[\"installId\"] = \"0123456789abcdef\",\r\n")
+	b.WriteString("HindsightDB = {\r\n[\"installId\"] = \"" + install + "\",\r\n")
 	b.WriteString("[\"sendKey\"] = \"" + testAddonKey + "\",\r\n")
 	b.WriteString("[\"settings\"] = {\r\n[\"contribute\"] = " + map[bool]string{true: "true", false: "false"}[contribute] + ",\r\n},\r\n")
 	b.WriteString("[\"outbox\"] = {\r\n")
@@ -342,8 +349,13 @@ func TestCarriesOtherPlayersRecordsAndWritesTheMarker(t *testing.T) {
 			t.Fatalf("marker lacks %q:\n%s", want, m)
 		}
 	}
-	if strings.Contains(m, "0123456789abcdef") || strings.Contains(m, "not-an-install") {
-		t.Fatalf("marker lists only other players' installs:\n%s", m)
+	// relayDone lists only other players' installs; the account's own is in sent.
+	relayDone, sent, _ := strings.Cut(m, "  sent = {")
+	if strings.Contains(relayDone, "0123456789abcdef") || strings.Contains(m, "not-an-install") {
+		t.Fatalf("relayDone lists only other players' installs:\n%s", m)
+	}
+	if !strings.Contains(sent, `["0123456789abcdef"] =`) || strings.Contains(sent, "aaaaaaaaaaaaaaaa") {
+		t.Fatalf("sent lists the account's own install only:\n%s", m)
 	}
 	// Nothing new: nothing re-sent.
 	writeSVWithRelay(t, sv, true)
@@ -466,5 +478,210 @@ func TestRefusedInstallIsNotRetriedUntilTheFileChanges(t *testing.T) {
 	}
 	if s.state.Uploaded["0123456789abcdef"] != 0 {
 		t.Fatal("refused records must not count as uploaded")
+	}
+}
+
+// failing answers uploads with status and body in place of the fake server behind it (0: the fake
+// server answers; -1: the connection drops, like a network failure).
+type failing struct {
+	mu     sync.Mutex
+	status int
+	body   string
+	next   http.Handler
+}
+
+func (f *failing) set(status int, body string) {
+	f.mu.Lock()
+	f.status, f.body = status, body
+	f.mu.Unlock()
+}
+
+func (f *failing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	status, body := f.status, f.body
+	f.mu.Unlock()
+	switch {
+	case status == 0 || r.URL.Path != "/api/v1/upload":
+		f.next.ServeHTTP(w, r)
+	case status < 0:
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+	default:
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+func markerIn(wowDir string) string {
+	return filepath.Join(wowDir, "_forever_", "Interface", "AddOns", "Hindsight", "Data", "Uploader.lua")
+}
+
+// The marker tells the addon that this app sends its records, so it stops asking the player to. When
+// the server refuses the install (403), that isn't true: the marker goes (the addon asks again from
+// its next load) and comes back once the server takes the records. Any other failure leaves it.
+func TestMarkerOnlyWhileTheServerTakesTheInstall(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int // -1: the connection drops
+		body   string
+		marker bool // the addon keeps its marker
+	}{
+		{"registered to another uploader", 403, `{"error":"this install is registered to another uploader"}`, false},
+		{"records come from the website", 403, `{"error":"this install sends its records from the website: update the Hindsight app so it can show the addon's key"}`, false},
+		{"blocked", 403, `{"error":"this install is blocked"}`, false},
+		{"records rejected", 400, `{"error":"bad records"}`, true},
+		{"rate limited", 429, `{"error":"too many uploads, try again later"}`, true},
+		{"server error", 500, "", true},
+		{"bad gateway", 502, "", true},
+		{"unavailable", 503, "", true},
+		{"network error", -1, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := &fakeServer{etag: `"v1"`}
+			up := &failing{next: fs.handler()}
+			srv := httptest.NewServer(up)
+			defer srv.Close()
+			wowDir, sv, _ := fakeWoW(t)
+			marker := markerIn(wowDir)
+			writeSV(t, sv, []int{1}, true)
+			s, _ := newTestSyncer(t, srv.URL, wowDir)
+			ctx := context.Background()
+			if err := s.RunOnce(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			// Older addons read the marker too: what they read stays exactly as it was (sent, 0.7.1, is new).
+			got, err := os.ReadFile(marker)
+			want := "-- Written by the Hindsight uploader app each time it syncs. Do not edit.\nlocal _, ns = ...\n\n" +
+				"ns.Uploader = {\n  version = \"" + version + "\",\n  synced = N,\n  relayDone = {\n  },\n" +
+				"  sent = {\n    [\"0123456789abcdef\"] = 1,\n  },\n}\n"
+			if err != nil || regexp.MustCompile(`synced = \d+,`).ReplaceAllString(string(got), "synced = N,") != want {
+				t.Fatalf("marker after a good sync (%v):\n%s", err, got)
+			}
+
+			up.set(tc.status, tc.body)
+			writeSV(t, sv, []int{1, 2}, true)
+			if err := s.RunOnce(ctx, false); err == nil {
+				t.Fatal("expected the upload to fail")
+			}
+			_ = s.RunOnce(ctx, false) // a later pass, the file unchanged
+			if _, err := os.Stat(marker); (err == nil) != tc.marker {
+				t.Fatalf("marker there: %v, want %v", err == nil, tc.marker)
+			}
+			if got := s.state.Uploaded["0123456789abcdef"]; got != 1 {
+				t.Fatalf("uploaded through %d, want 1", got)
+			}
+			if tc.marker {
+				// Kept, and it still says only record 1 is on the server: the addon keeps offering 2.
+				if got, _ := os.ReadFile(marker); !strings.Contains(string(got), "sent = {\n    [\"0123456789abcdef\"] = 1,\n  },") {
+					t.Fatalf("marker's sent after a failed upload:\n%s", got)
+				}
+				return
+			}
+			// The window keeps saying why, though the install isn't asked again until the file changes...
+			if st := s.Status(); !strings.Contains(st.Err, "server refused this install") {
+				t.Fatalf("status error = %q", st.Err)
+			}
+			// ...unless sharing is switched off in the app: then it doesn't matter.
+			s.state.NoSharing = true
+			_ = s.RunOnce(ctx, false)
+			if st := s.Status(); st.Err != "" {
+				t.Fatalf("status error with sharing off = %q", st.Err)
+			}
+			s.state.NoSharing = false
+
+			// The server takes the records again (an admin reset it, or it let this app reclaim it).
+			up.set(0, "")
+			writeSV(t, sv, []int{1, 2, 3}, true)
+			if err := s.RunOnce(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("marker not back: %v", err)
+			}
+			if st := s.Status(); st.Err != "" || s.state.Uploaded["0123456789abcdef"] != 3 {
+				t.Fatalf("status error = %q, uploaded through %d", st.Err, s.state.Uploaded["0123456789abcdef"])
+			}
+		})
+	}
+}
+
+// The marker is one file per WoW folder, shared by its accounts: a refused install takes it from its
+// own folder (its other accounts' records still go up, the addon just asks for them too), not others.
+func TestRefusalTakesTheMarkerFromItsFolderOnly(t *testing.T) {
+	fs := &fakeServer{etag: `"v1"`, claimed: map[string]string{"bbbbbbbbbbbbbbbb": "someone-else"}}
+	srv := httptest.NewServer(fs.handler())
+	defer srv.Close()
+	wowA, svA, _ := fakeWoW(t)
+	wowB, svB, _ := fakeWoW(t)
+	otherAccount := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(svA))), "OTHERACCOUNT", "SavedVariables", "Hindsight.lua")
+	if err := os.MkdirAll(filepath.Dir(otherAccount), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSVAs(t, svA, "aaaaaaaaaaaaaaaa", []int{1}, true)
+	writeSVAs(t, otherAccount, "bbbbbbbbbbbbbbbb", []int{1}, true)
+	writeSVAs(t, svB, "cccccccccccccccc", []int{1}, true)
+	roots := append(FindForeverRoots(wowA, ""), FindForeverRoots(wowB, "")...)
+	if len(roots) != 2 {
+		t.Fatalf("roots = %v", roots)
+	}
+	mustBeTemp(t, roots...)
+	dir := t.TempDir()
+	state, _ := loadState(filepath.Join(dir, "state.json"))
+	s := NewSyncer(NewClient(srv.URL), state, dir, roots, log.New(io.Discard, "", 0))
+
+	var f *ForbiddenError
+	if err := s.RunOnce(context.Background(), false); !errors.As(err, &f) {
+		t.Fatalf("expected the refusal, got %v", err)
+	}
+	if len(fs.uploads) != 2 || s.state.Uploaded["aaaaaaaaaaaaaaaa"] != 1 || s.state.Uploaded["cccccccccccccccc"] != 1 {
+		t.Fatalf("the other installs' records still go up: %d uploads, %v", len(fs.uploads), s.state.Uploaded)
+	}
+	if _, err := os.Stat(markerIn(wowA)); err == nil {
+		t.Fatal("the folder with the refused install kept its marker")
+	}
+	if _, err := os.Stat(markerIn(wowB)); err != nil {
+		t.Fatalf("the other folder lost its marker: %v", err)
+	}
+}
+
+// One odd number in the saved data (an addon stored math.huge or 0/0) doesn't stop the uploads: the
+// file still reads, the odd field is left out, and the rest goes up as before.
+func TestOddNumbersDontStopUploads(t *testing.T) {
+	for _, tok := range []string{"inf", "-inf", "nan", "-nan(ind)", "1.#INF", "-1.#IND", "1.#QNAN"} {
+		t.Run(tok, func(t *testing.T) {
+			fs := &fakeServer{etag: `"v1"`}
+			srv := httptest.NewServer(fs.handler())
+			defer srv.Close()
+			wowDir, sv, _ := fakeWoW(t)
+			src := "HindsightDB = {\r\n[\"installId\"] = \"0123456789abcdef\",\r\n[\"sendKey\"] = \"" + testAddonKey + "\",\r\n" +
+				"[\"settings\"] = {\r\n[\"contribute\"] = true,\r\n[\"hudScale\"] = " + tok + ",\r\n},\r\n" +
+				"[\"outbox\"] = {\r\n{\r\n[\"t\"] = \"q\",\r\n[\"q\"] = 100,\r\n[\"rate\"] = " + tok + ",\r\n[\"av\"] = \"0.6.1\",\r\n[\"id\"] = 1,\r\n}, -- [1]\r\n},\r\n" +
+				"[\"relay\"] = {\r\n{\r\n[\"inst\"] = \"aaaaaaaaaaaaaaaa\",\r\n[\"t\"] = \"q\",\r\n[\"q\"] = 500,\r\n[\"xp\"] = " + tok + ",\r\n[\"id\"] = 3,\r\n}, -- [1]\r\n},\r\n" +
+				"}\r\nOtherAddonDB = {\r\n[\"x\"] = " + tok + ",\r\n}\r\n"
+			if err := os.WriteFile(sv, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().Add(-time.Minute)
+			_ = os.Chtimes(sv, old, old)
+			s, _ := newTestSyncer(t, srv.URL, wowDir)
+			if err := s.RunOnce(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			if len(fs.uploads) != 2 || fs.keys[0] != testAddonKey || fs.uploads[0]["addon"] != "0.6.1" {
+				t.Fatalf("uploads = %v, keys %q", fs.uploads, fs.keys)
+			}
+			own := fs.uploads[0]["records"].([]any)
+			if rec := own[0].(map[string]any); len(own) != 1 || rec["q"] != 100.0 || rec["id"] != 1.0 || rec["rate"] != nil {
+				t.Fatalf("own records = %v", own)
+			}
+			group := fs.uploads[1]["relayed"].([]any)[0].(map[string]any)
+			if rec := group["records"].([]any)[0].(map[string]any); group["install"] != "aaaaaaaaaaaaaaaa" || rec["q"] != 500.0 || rec["xp"] != nil {
+				t.Fatalf("carried = %v", group)
+			}
+			if s.state.Uploaded["0123456789abcdef"] != 1 || s.state.Uploaded["aaaaaaaaaaaaaaaa"] != 3 {
+				t.Fatalf("uploaded through %v", s.state.Uploaded)
+			}
+		})
 	}
 }
