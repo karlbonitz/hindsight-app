@@ -1,0 +1,34 @@
+name: Uptime
+
+# Every 15 minutes: is the Hindsight website up and its server healthy? A failed run makes GitHub
+# email the owner (GitHub sends scheduled-run failures to whoever last changed this schedule).
+# A redeploy takes the site down for about a minute, so it keeps trying for three before failing.
+# GitHub pauses schedules in a public repository after 60 days without commits, and emails first:
+# any commit (or "Enable workflow" in the Actions tab) starts them again.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Website and server
+        run: |
+          site=https://hindsight.fragfestgaming.com
+          for i in $(seq 1 12); do
+            if curl -fsS --max-time 15 "$site/api/health" | grep -q '"ok":true' \
+              && curl -fsS --max-time 15 -o /dev/null "$site/"; then
+              echo "Up."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::The Hindsight website or its server has been down for 3 minutes: $site"
+          exit 1
