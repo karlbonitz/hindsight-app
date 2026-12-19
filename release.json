@@ -1,10 +1,10 @@
 {
   "files": {
-    "HindsightUploader.exe": "9086eee67d7ed61e17a396593319c92992cb836bdfe49fd663a35ef93d3b5fb1",
-    "hindsight-uploader-linux-amd64": "449ce8f9eaeaf3855a6dc69732ff109c41e39f8d41fdff11a324e7f8957810f8",
-    "hindsight-uploader-macos-arm64": "7c7d9d7355678c16fce8e7e33332978428490c274dc33f59099bac00a0a42103",
-    "hindsight-uploader-macos-intel": "b7821cd2bc38a30e74348093faef356b022e718063f148423ca69eae2f5c33a5"
+    "HindsightUploader.exe": "1968338b9a700aa52f118c6b2de0990fb05d262967a928111e859afc79ad6d6e",
+    "hindsight-uploader-linux-amd64": "ca00856fcce108c8b9d0d470c9138c3b79451e32974ab54356993ad707177f03",
+    "hindsight-uploader-macos-arm64": "2948d96af67de6064ba4fe71986e50cc53f05f86d72a94dd83f7ebe1cf676b2a",
+    "hindsight-uploader-macos-intel": "036e12f67c13536efdc15e877baf49926a5170c434975a085b63b1becb92a7e0"
   },
-  "signature": "bVxcKNzxDhsKdGsytGjMBWXyRgtU/MObh+PqNVFgRBmXV99hpBfksKaN4w0VKSgaOkAqsiVKXH1rdtJpoCQuDA==",
-  "version": "0.7.1"
+  "signature": "LcBUti45ZzHyyQFRV54k43eKZ2j2J+vq1MV2fCcrUW2CoDNvp+AxYOtqeKxwidE56MS9MiH4lkEJcjzDIx/ABg==",
+  "version": "0.7.2"
 }
