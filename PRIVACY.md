@@ -19,8 +19,11 @@ Only to the Hindsight server, `https://hindsight.fragfestgaming.com`, and only w
 finished quests" is on (it's asked when installing, and it's in Settings):
 
 - **Finished quests** from the addon's outbox: quest ID and title, turned in or abandoned, how long
-  it took, XP and money gained, kills, deaths, group size, zone, character level, class, race and
-  faction, items dropped for its objectives, and when each objective moved.
+  it took, XP and money gained, kills and the XP they gave, deaths, group size, zone, character
+  level and the quest's level, class, race and faction, items dropped for its objectives, when each
+  objective moved, the quest's objectives and tags, the quests you handed in just before taking it,
+  where on the map you took it and handed it in (the quest givers' spots), time on flight paths
+  during it, the reward you picked, and your game's language.
 - **Level times**: how long each character level took.
 - **Deaths**: level, class, zone and the position on the map where it happened.
 - **The addon's random install ID**, which the addon made up when it was installed. It isn't linked
