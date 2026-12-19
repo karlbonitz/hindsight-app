@@ -225,6 +225,7 @@ type uiStatus struct {
 	LastUpload    *time.Time  `json:"lastUpload,omitempty"`
 	LastUploaded  int         `json:"lastUploaded"`
 	TotalUploaded int64       `json:"totalUploaded"`
+	StatsLinks    []string    `json:"statsLinks"` // each account's private stats page
 	CrowdBuild    int         `json:"crowdBuild"`
 	StartAtLogin  bool        `json:"startAtLogin"`
 	UpdateStatus  string      `json:"updateStatus,omitempty"`
@@ -259,6 +260,7 @@ func (u *UI) status(w http.ResponseWriter, r *http.Request) {
 		LastUpload:    timePtr(st.LastUpload),
 		LastUploaded:  st.LastUploaded,
 		TotalUploaded: st.TotalUploaded,
+		StatsLinks:    st.StatsLinks,
 		CrowdBuild:    st.CrowdBuild,
 		StartAtLogin:  autostartEnabled(),
 		UpdateStatus:  a.UpdateStatus(),
@@ -571,6 +573,12 @@ func (u *UI) open(w http.ResponseWriter, r *http.Request) {
 	case "program":
 		if exe, err := os.Executable(); err == nil {
 			target = filepath.Dir(exe)
+		}
+	case "stats": // only a link this app made
+		for _, link := range a.syncer.Status().StatsLinks {
+			if link == body.Path {
+				target = link
+			}
 		}
 	case "folder":
 		for _, f := range a.Snapshot().Folders {

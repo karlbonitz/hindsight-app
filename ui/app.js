@@ -220,6 +220,7 @@ pages.overview = {
       el('div', { class: 'tiles' },
         tile('ov-total', 'Records shared'), tile('ov-last', 'Last upload'),
         tile('ov-crowd', 'Crowd data'), tile('ov-folders', 'WoW folders')),
+      el('div', { id: 'ov-stats' }),
       el('div', { class: 'row', id: 'ov-actions' },
         button('Sync now', (b) => act(b, async () => { await api('/api/sync', { what: 'all' }); toast('Syncing...'); }), 'btn primary'),
         button('See what will be sent', () => go('sync'))),
@@ -253,6 +254,15 @@ pages.overview = {
         button('Resume', () => act(null, async () => { await api('/api/settings', { paused: false }); toast('Syncing resumed'); }), 'link')));
     }
 
+    // Each account's private stats page: its quests and levels against everyone's.
+    const stats = $('#ov-stats');
+    stats.replaceChildren();
+    for (const link of s.statsLinks || []) {
+      stats.append(el('div', { class: 'banner info' }, 'Your private stats page: ',
+        button('Open', () => api('/api/open', { what: 'stats', path: link }), 'link'), ' · ',
+        button('Copy link', () => act(null, async () => { await navigator.clipboard.writeText(link); toast('Link copied'); }), 'link'),
+        el('div', { class: 'faint' }, 'Anyone with this link can see your stats: keep it to yourself. /hs newlink in game makes a new one.')));
+    }
     setTile('ov-total', num(s.totalUploaded), 'all time, from this computer');
     setTile('ov-last', ago(s.lastUpload), s.lastUpload ? `${num(s.lastUploaded)} records` : 'after your next play session');
     setTile('ov-crowd', s.crowdBuild ? `Build ${s.crowdBuild}` : 'None yet', s.crowdBuild ? 'installed in the addon' : 'arrives with the first sync');

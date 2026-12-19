@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,6 +32,7 @@ type Status struct {
 	CrowdBuild    int
 	Err           string
 	Busy          bool
+	StatsLinks    []string // each account's private stats page
 }
 
 type fileStamp struct {
@@ -52,8 +54,9 @@ type Syncer struct {
 	seen   map[string]fileStamp
 	status Status
 
-	relayInstalls map[string]bool // installs this computer carries records for (for the marker's relayDone)
-	ownInstalls   map[string]bool // the accounts' own installs here (for the marker's sent)
+	relayInstalls map[string]bool   // installs this computer carries records for (for the marker's relayDone)
+	ownInstalls   map[string]bool   // the accounts' own installs here (for the marker's sent)
+	statsLinks    map[string]string // install -> its private stats page (made from the addon's key)
 
 	// Saved-variables files whose install the server refuses (HTTP 403), with its answer. Their WoW
 	// folder gets no marker, so the addon doesn't count on this app and asks the player to send their
@@ -74,6 +77,7 @@ func NewSyncer(client *Client, state *State, dir string, roots []string, logger 
 
 		relayInstalls: map[string]bool{},
 		ownInstalls:   map[string]bool{},
+		statsLinks:    map[string]string{},
 		refused:       map[string]error{},
 	}
 	s.status = Status{Roots: roots, TotalUploaded: state.TotalUploaded, LastUpload: state.LastUpload,
@@ -86,6 +90,10 @@ func (s *Syncer) Status() Status {
 	defer s.mu.Unlock()
 	st := s.status
 	st.Roots = append([]string(nil), s.status.Roots...)
+	for _, link := range s.statsLinks {
+		st.StatsLinks = append(st.StatsLinks, link)
+	}
+	sort.Strings(st.StatsLinks)
 	return st
 }
 
@@ -271,6 +279,7 @@ func maxID(recs []map[string]any) int64 { return int64(recs[len(recs)-1]["id"].(
 type collected struct {
 	install    string
 	key        string // the addon's key, if this addon has one
+	gen        int    // the private stats link's generation (addon 0.7.0+: /hs newlink raises it)
 	sharingOff bool
 	own        []map[string]any
 	carried    []RelayGroup
@@ -295,6 +304,12 @@ func (s *Syncer) collect(path string, data []byte) (*collected, error) {
 	c := &collected{install: install}
 	if key, _ := db["sendKey"].(string); addonKeyRe.MatchString(key) {
 		c.key = key
+		if g, ok := db["statsGen"].(float64); ok && g >= 0 && g <= 1e6 && g == math.Floor(g) {
+			c.gen = int(g)
+		}
+		s.mu.Lock()
+		s.statsLinks[install] = StatsLink(s.client.base, key, c.gen)
+		s.mu.Unlock()
 	}
 
 	if settings, _ := db["settings"].(map[string]any); settings != nil && settings["contribute"] == false {
@@ -386,7 +401,7 @@ func (s *Syncer) uploadFrom(ctx context.Context, path string, data []byte) (int,
 		for i, r := range batch {
 			records[i] = r
 		}
-		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], key, addon, records, nil)
+		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], key, c.gen, addon, records, nil)
 		if err != nil {
 			return total, s.explain(err)
 		}
@@ -404,7 +419,7 @@ func (s *Syncer) uploadFrom(ctx context.Context, path string, data []byte) (int,
 			count += len(carried[end].Records)
 			end++
 		}
-		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], key, addon, nil, carried[start:end])
+		res, err := s.client.Upload(ctx, install, s.state.Tokens[install], key, c.gen, addon, nil, carried[start:end])
 		if err != nil {
 			return total, s.explain(err)
 		}

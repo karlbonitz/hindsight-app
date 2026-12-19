@@ -25,6 +25,7 @@ type fakeServer struct {
 	uploads  []map[string]any
 	tokens   []string // the X-Hindsight-Token of each upload
 	keys     []string // the X-Hindsight-Key of each upload ("" when none)
+	gens     []string // the X-Hindsight-Stats-Gen of each upload ("" when none)
 	crowdHit int
 	etag     string
 	claimed  map[string]string // install -> token, like the real server
@@ -56,6 +57,7 @@ func (f *fakeServer) handler() http.Handler {
 		f.uploads = append(f.uploads, body)
 		f.tokens = append(f.tokens, token)
 		f.keys = append(f.keys, r.Header.Get("X-Hindsight-Key"))
+		f.gens = append(f.gens, r.Header.Get("X-Hindsight-Stats-Gen"))
 		n := len(body["records"].([]any))
 		if groups, ok := body["relayed"].([]any); ok {
 			for _, g := range groups {
@@ -683,5 +685,46 @@ func TestOddNumbersDontStopUploads(t *testing.T) {
 				t.Fatalf("uploaded through %v", s.state.Uploaded)
 			}
 		})
+	}
+}
+
+// The private stats link: the same as the addon's (/hs stats) and the server's for the same key.
+func TestStatsLink(t *testing.T) {
+	got := StatsLink("https://hindsight.fragfestgaming.com/", "0123456789abcdef0123456789abcdef", 0)
+	if want := "https://hindsight.fragfestgaming.com/me/2949c98f43ee05e4fd936c09b9623a91"; got != want {
+		t.Fatalf("gen 0: %s, want %s", got, want)
+	}
+	if got := StatsLink("https://hindsight.fragfestgaming.com", "0123456789abcdef0123456789abcdef", 1); !strings.HasSuffix(got, "/me/86caad421fd9df66e1e8df729e794f55") {
+		t.Fatalf("gen 1: %s", got)
+	}
+}
+
+// Uploads say which stats link is current (the addon's statsGen), and the window shows the link.
+func TestUploadsCarryTheStatsLinkGeneration(t *testing.T) {
+	fs := &fakeServer{etag: `"v1"`}
+	srv := httptest.NewServer(fs.handler())
+	defer srv.Close()
+	wowDir, sv, _ := fakeWoW(t)
+	writeSV(t, sv, []int{1}, true)
+	data, _ := os.ReadFile(sv)
+	withGen := strings.Replace(string(data), "[\"sendKey\"]", "[\"statsGen\"] = 3,\r\n[\"sendKey\"]", 1)
+	if err := os.WriteFile(sv, []byte(withGen), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	_ = os.Chtimes(sv, old, old)
+	s, _ := newTestSyncer(t, srv.URL, wowDir)
+	if err := s.RunOnce(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	fs.mu.Lock()
+	gens := append([]string(nil), fs.gens...)
+	fs.mu.Unlock()
+	if len(gens) == 0 || gens[0] != "3" {
+		t.Fatalf("X-Hindsight-Stats-Gen = %v, want 3", gens)
+	}
+	links := s.Status().StatsLinks
+	if len(links) != 1 || links[0] != StatsLink(srv.URL, testAddonKey, 3) {
+		t.Fatalf("stats links = %v", links)
 	}
 }
