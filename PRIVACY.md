@@ -26,6 +26,9 @@ finished quests" is on (it's asked when installing, and it's in Settings):
   during it, the reward you picked, and your game's language.
 - **Level times**: how long each character level took.
 - **Deaths**: level, class, zone and the position on the map where it happened.
+- **Dungeon and raid runs** (addon 0.8.4 and later): which bosses died and when, how long the run
+  took and whether it was finished, XP, deaths, group size, and your level, class, race, faction and
+  game language. Never who you were with.
 - **The addon's random install ID**, which the addon made up when it was installed. It isn't linked
   to your Battle.net account or your characters.
 - **The addon's key** (addon 0.5 and later), another random value the addon made up and never shares
